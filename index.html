@@ -35,6 +35,7 @@ h1,h2,h3{margin:0}
 .card{background:var(--card);border-radius:18px;padding:16px;margin-bottom:14px;box-shadow:var(--sh)}
 .card h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin-bottom:12px}
 .mut{color:var(--mut);font-size:13px}
+.rg{display:flex;gap:10px;margin-bottom:8px}.rg label{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;font-size:12px;font-weight:600;color:var(--mut)}.rg input{min-width:0;padding:10px}.rgp{margin-bottom:14px}
 .sel{width:100%;padding:11px 12px;border-radius:12px;border:1px solid var(--bd);background:var(--card);margin-bottom:14px}
 .hero{background:linear-gradient(135deg,var(--h1),var(--h2));color:#fff;border-radius:22px;padding:20px;margin-bottom:14px;box-shadow:0 10px 30px color-mix(in srgb,var(--h1) 40%,transparent)}
 .hero small{opacity:.85}
@@ -318,7 +319,7 @@ const group = (list, fn) => { const m = {}; list.forEach(e => { const k = fn(e);
 
 /* ---------- state ---------- */
 let view = 'loading';
-let ui = { tab:'home', viewIdx:0, recap:'day', filter:'', q:'', detail:(()=>{ try{ return localStorage.getItem('detail')!=='0'; }catch(e){ return true; } })(), exT:new Set(), exI:new Set(), exK:new Set(), warnedTier:-1, more:false, anim:false, animNow:false, animUntil:0, loginShown:false, loginUser: localStorage.getItem('lastUser')||'', err:'' };
+let ui = { tab:'home', viewIdx:0, recap:'day', filter:'', q:'', detail:(()=>{ try{ return localStorage.getItem('detail')!=='0'; }catch(e){ return true; } })(), exT:new Set(), exI:new Set(), exK:new Set(), range:null, warnedTier:-1, more:false, anim:false, animNow:false, animUntil:0, loginShown:false, loginUser: localStorage.getItem('lastUser')||'', err:'' };
 let state = { name:'', uid:'', periods:[], periodNames:[], types:[], expenses:[], pending:false, balances:{}, balanceLog:[], balanceOn:false, tiers:{}, icons:{} };
 let form = null;
 let unsubs = [];
@@ -486,7 +487,7 @@ function appreciationHTML(i, L0){
   const lines = [];
   if (streak>=3) lines.push([streak>=30?'👑':streak>=14?'🏆':streak>=7?'🔥':'🌱', `<b>${streak} hari</b> berturut-turut tanpa pengeluaran tersier`]);
   lines.push(ts===0 ? ['✨','Belum ada pengeluaran tersier di periode ini'] : ts<=.15 ? ['👏',`Tersier cuma <b>${pct}%</b> — disiplin banget`] : ts<=.3 ? ['👌',`Tersier <b>${pct}%</b> — masih seimbang`] : ['🎈',`Tersier <b>${pct}%</b> periode ini — tinggal atur ritmenya`]);
-  if (i>0){
+  if (i>0 && !ui.range){
     const Lp = state.expenses.filter(e => inP(e,i-1)), gp = Object.fromEntries(tierGroups(Lp)), ap = sum(Lp) - (gp['-']||0);
     if (ap>0){ const d = Math.round((ts - (gp.t||0)/ap)*100);
       if (d<=-3) lines.push(['🎉',`Tersier turun <b>${-d} poin</b> dibanding ${esc(pname(i-1))}`]);
@@ -507,13 +508,14 @@ function tierSheet(){
   <label class="l">Kelompok bawaan</label>
   <div class="tl">${TKEYS.map(k => row(k,TIERS[k].n,TIERS[k].c)).join('')}${row('','Belum diatur','#94a3b8')}</div></div>`;
 }
+function curList(){ const rg = ui.range; return rg ? state.expenses.filter(e => e.date>=rg.a && e.date<=rg.b) : state.expenses.filter(e => inP(e,ui.viewIdx)); }
 function exclSheet(){
-  const L0 = state.expenses.filter(e => inP(e,ui.viewIdx)), tot = sum(L0), keep = sum(vis(L0));
+  const L0 = curList(), tot = sum(L0), keep = sum(vis(L0));
   const tiersAvail = TKEYS.filter(k => state.types.some(t => tierOf(t)===k) || state.expenses.some(e => e.tier===k));
   const top = L0.slice().sort((a,b) => b.amount-a.amount).slice(0,8);
   return `<div class="ov" data-a="closeSheet"></div><div class="sh"><div class="grab"></div><div class="shh"><h3>Kecualikan</h3>${CLOSEBTN}</div>
   <div class="mut">Lihat kondisi keuanganmu tanpa pengeluaran tertentu. Hanya mengubah tampilan Beranda &amp; Rekap.</div>
-  <div class="exsum"><div><small>Periode ini</small><b>${rp(tot)}</b></div><div><small>Tanpa pengecualian</small><b>${rp(keep)}</b></div><div><small>Selisih</small><b>−${rp(tot-keep)}</b></div></div>
+  <div class="exsum"><div><small>${ui.range?'Rentang ini':'Periode ini'}</small><b>${rp(tot)}</b></div><div><small>Tanpa pengecualian</small><b>${rp(keep)}</b></div><div><small>Selisih</small><b>−${rp(tot-keep)}</b></div></div>
   ${tiersAvail.length ? `<label class="l">Per kelompok</label><div>${tiersAvail.map(k => { return `<button class="pill ${ui.exK.has(k)?'on':''}" data-a="exToggleTier" data-v="${k}"><i class="td" style="background:${TIERS[k].c}"></i>${TIERS[k].n}</button>`; }).join('')}</div>` : ''}
   <label class="l">Per tipe</label><div>${state.types.map(t => `<button class="pill ${ui.exT.has(t)?'on':''}" data-a="exToggleType" data-v="${esc(t)}">${tierDot(t)}${icon(t)} ${esc(t)}</button>`).join('')}</div>
   <label class="l">Transaksi tertentu (8 terbesar di periode ini)</label>
@@ -556,15 +558,20 @@ function loginHTML(){
 
 const barRow = (label,val,max,color,extra='') => `<div class="br"><div class="brh"><span>${label}</span><b>${rp(val)}${extra}</b></div><div class="bar"><i style="width:${max?val/max*100:0}%;background:${color}"></i></div></div>`;
 
-function periodSelect(){
-  const opts = state.periods.map((p,i)=>`<option value="${i}" ${i===ui.viewIdx?'selected':''}>${esc(pname(i))} · ${dShort(periodStart(i))}${i===state.periods.length-1?' (aktif)':''}</option>`).reverse().join('');
-  return `<select class="sel" data-c="viewIdx">${opts}</select>`;
+function periodSelect(wr){
+  const rg = wr ? ui.range : null;
+  const opts = state.periods.map((p,i)=>`<option value="${i}" ${i===ui.viewIdx && !rg?'selected':''}>${esc(pname(i))} · ${dShort(periodStart(i))}${i===state.periods.length-1?' (aktif)':''}</option>`).reverse().join('');
+  if (!wr) return `<select class="sel" data-c="viewIdx">${opts}</select>`;
+  const ro = `<option value="r" ${rg?'selected':''}>📅 Pilih tanggal…</option>`;
+  const pre = [['7','7 hari'],['30','30 hari'],['m','Bulan ini'],['lm','Bulan lalu']];
+  return `<select class="sel" data-c="viewIdx" ${rg?'style="margin-bottom:10px"':''}>${ro}${opts}</select>` + (rg ? `<div class="rg"><label>Dari<input type="date" id="rgA" value="${rg.a}" max="${today()}"></label><label>Sampai<input type="date" id="rgB" value="${rg.b}" max="${today()}"></label></div>
+    <div class="rgp">${pre.map(([v,l])=>`<button class="pill" data-a="rgPreset" data-v="${v}">${l}</button>`).join('')}</div>` : '');
 }
 
 function homeHTML(){
-  const i = ui.viewIdx, isCur = i===state.periods.length-1;
-  const L0 = state.expenses.filter(e=>inP(e,i)), L = vis(L0);
-  const total = sum(L), st = periodStart(i), en = periodEnd(i);
+  const i = ui.viewIdx, rg = ui.range, isCur = rg ? rg.b>=today() : i===state.periods.length-1;
+  const L0 = curList(), L = vis(L0);
+  const total = sum(L), st = rg ? rg.a : periodStart(i), en = rg ? rg.b : periodEnd(i);
   const days = Math.max(1, diffDays(st,en)+1);
   const t = today();
   const all = vis(state.expenses);
@@ -576,17 +583,17 @@ function homeHTML(){
   const weekT = rangeSum(w0,t), lwT = rangeSum(addDays(w0,-7),addDays(w0,-1));
   const monT = sum(all.filter(e=>e.date.slice(0,7)===mk)), lmT = sum(all.filter(e=>e.date.slice(0,7)===lm));
 
-  let h = periodSelect() + ctlHTML() + exBannerHTML(sum(L0)-total);
-  h += `<div class="hero"><small>${esc(pname(i))}${isCur?' · aktif':''}</small><div class="big" data-ck="hero-${i}" data-count="${total}">${rp(total)}</div>
-    <small>${dShort(st)} – ${isCur?'sekarang':dShort(en)} · ${days} hari</small>
-    <div class="chips"><span class="c">≈ ${rpS(total/days)}/hari</span><span class="c">${L.length} transaksi</span>${exCount()?`<span class="c">⊖ −${rpS(sum(L0)-total)}</span>`:''}<button class="c" data-a="renamePeriod" data-i="${i}" style="border:0;color:#fff">✏️ Ubah nama</button></div>
-    ${isCur?`<button class="nb" data-a="openPeriod">+ Mulai periode baru</button>`:''}</div>`;
+  let h = periodSelect(true) + ctlHTML() + exBannerHTML(sum(L0)-total);
+  h += `<div class="hero"><small>${rg?'Rentang tanggal':esc(pname(i))+(isCur?' · aktif':'')}</small><div class="big" data-ck="hero-${rg?'r'+rg.a+rg.b:i}" data-count="${total}">${rp(total)}</div>
+    <small>${dShort(st)} – ${isCur&&!rg?'sekarang':dShort(en)} · ${days} hari</small>
+    <div class="chips"><span class="c">≈ ${rpS(total/days)}/hari</span><span class="c">${L.length} transaksi</span>${exCount()?`<span class="c">⊖ −${rpS(sum(L0)-total)}</span>`:''}${rg?'':`<button class="c" data-a="renamePeriod" data-i="${i}" style="border:0;color:#fff">✏️ Ubah nama</button>`}</div>
+    ${isCur&&!rg?`<button class="nb" data-a="openPeriod">+ Mulai periode baru</button>`:''}</div>`;
   h += balanceCardHTML();
   h += `<div class="grid3">
     <div class="st"><small>Hari ini</small><b>${rpS(todayT)}</b><span>Kemarin ${rpS(yT)}</span></div>
     <div class="st"><small>Minggu ini</small><b>${rpS(weekT)}</b><span>Lalu ${rpS(lwT)}</span></div>
     <div class="st"><small>Bulan ini</small><b>${rpS(monT)}</b><span>Lalu ${rpS(lmT)}</span></div></div>`;
-  if (!L.length) return h + `<div class="card empty">${exCount() && L0.length ? 'Semua pengeluaran periode ini sedang dikecualikan.' : 'Belum ada pengeluaran di periode ini.<br>Tekan + untuk menambah.'}</div>`;
+  if (!L.length) return h + `<div class="card empty">${exCount() && L0.length ? 'Semua pengeluaran di tampilan ini sedang dikecualikan.' : (rg?'Tidak ada pengeluaran di rentang tanggal ini.':'Belum ada pengeluaran di periode ini.<br>Tekan + untuk menambah.')}</div>`;
   h += appreciationHTML(i, L0);
 
   // chart harian
@@ -631,7 +638,7 @@ function homeHTML(){
     <div class="ins"><em>📅</em><div>Hari aktif belanja<br><b>${Object.keys(byDate).length}</b> dari ${days} hari</div></div></div>`;
   h += `<div class="card"><h2>5 terbesar</h2>${big.slice(0,5).map(itemHTML).join('')}</div>`;
   h += `<button class="btn" data-a="toggleMore">${ui.more?'Sembunyikan ▴':'Tampilkan lebih ▾'}</button>`;
-  if (ui.more) h += moreHTML({L,i,total,days,st,byDate});
+  if (ui.more) h += moreHTML({L,i,total,days,st,byDate,rg});
   return h;
 }
 
@@ -694,15 +701,16 @@ function itemHTML(e){
 }
 
 function moreHTML(c){
-  const {L,i,total,days,st,byDate} = c;
+  const {L,i,total,days,st,byDate,rg} = c;
   let h = '';
-  // dibanding periode sebelumnya
-  if (i>0){
-    const tp = sum(vis(state.expenses).filter(e=>inP(e,i-1)));
-    const dp = Math.max(1, diffDays(periodStart(i-1),periodEnd(i-1))+1);
+  // dibanding periode / rentang sebelumnya
+  if (rg || i>0){
+    let tp, dp, pn;
+    if (rg){ const pa = addDays(st,-days), pb = addDays(st,-1); tp = sum(vis(state.expenses).filter(e=>e.date>=pa && e.date<=pb)); dp = days; pn = `${dShort(pa)} – ${dShort(pb)}`; }
+    else { tp = sum(vis(state.expenses).filter(e=>inP(e,i-1))); dp = Math.max(1, diffDays(periodStart(i-1),periodEnd(i-1))+1); pn = esc(pname(i-1)); }
     const avg = total/days, avgP = tp/dp;
     const pct = avgP ? Math.round((avg-avgP)/avgP*100) : null;
-    h += `<div class="card"><h2>Dibanding ${esc(pname(i-1))}</h2>
+    h += `<div class="card"><h2>Dibanding ${pn}</h2>
       <div class="ins"><em>📆</em><div>Rata-rata per hari<br><b>${rp(avg)}</b> vs ${rp(avgP)}${pct===null?'':` <span class="mut">(${pct>0?'+':''}${pct}%)</span>`}</div></div>
       <div class="ins"><em>💰</em><div>Total<br><b>${rp(total)}</b> vs ${rp(tp)}</div></div>
       <div class="mut" style="margin-top:6px">Total dipengaruhi lama periode, jadi rata-rata per hari lebih adil untuk dibandingkan.</div></div>`;
@@ -738,7 +746,7 @@ function moreHTML(c){
   h += `<div class="card"><h2>Akumulasi pengeluaran${cum.length>31?' (31 hari terakhir)':''}</h2><div class="bars">${shown.map(([d,v],k)=>{
     const lab = (shown.length<=14 || k%5===0 || k===shown.length-1) ? P(d).getDate() : '';
     return `<div class="b" style="--k:${k}" title="${dShort(d)}: ${rp(v)}"><i style="height:${total?v/total*100:0}%"></i><span>${lab}</span></div>`;
-  }).join('')}</div><div class="mut" style="margin-top:6px">Total berjalan sejak awal periode.</div></div>`;
+  }).join('')}</div><div class="mut" style="margin-top:6px">Total berjalan sejak awal tampilan.</div></div>`;
 
   // ukuran transaksi
   const bk = [['< Rp 25 rb',0,25e3],['Rp 25 rb – 100 rb',25e3,1e5],['Rp 100 rb – 500 rb',1e5,5e5],['≥ Rp 500 rb',5e5,Infinity]]
@@ -1012,6 +1020,12 @@ const A = {
   exToggleType:d=>{ ui.exT.has(d.v) ? ui.exT.delete(d.v) : ui.exT.add(d.v); exRefresh(); },
   exToggleTier:d=>{ ui.exK.has(d.v) ? ui.exK.delete(d.v) : ui.exK.add(d.v); exRefresh(); },
   exToggleId:d=>{ ui.exI.has(d.id) ? ui.exI.delete(d.id) : ui.exI.add(d.id); exRefresh(); },
+  rgPreset:d=>{
+    const t = today(), m1 = t.slice(0,8)+'01'; let a, b = t;
+    if (d.v==='7') a = addDays(t,-6); else if (d.v==='30') a = addDays(t,-29); else if (d.v==='m') a = m1;
+    else { b = addDays(m1,-1); a = b.slice(0,8)+'01'; }
+    ui.range = {a,b}; animate(); render();
+  },
   exReset:()=>{ ui.exK.clear(); ui.exT.clear(); ui.exI.clear(); if (form && form.kind==='excl') exRefresh(); else render(); },
   swipeDel:d=>{
     const e = state.expenses.find(x=>x.id===d.id); if (!e) return;
@@ -1115,7 +1129,16 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const c = e.target.dataset.c;
-  if (c==='viewIdx'){ ui.viewIdx=+e.target.value; animate(); render(); }
+  if (c==='viewIdx'){
+    if (e.target.value==='r'){ const en = periodEnd(ui.viewIdx); ui.range = ui.range || {a:periodStart(ui.viewIdx), b:en>today()?today():en}; }
+    else { ui.range = null; ui.viewIdx = +e.target.value; }
+    animate(); render();
+  }
+  else if ((e.target.id==='rgA' || e.target.id==='rgB') && ui.range){
+    const v = e.target.value; if (!v) return;
+    if (e.target.id==='rgA'){ ui.range.a = v; if (ui.range.b < v) ui.range.b = v; } else { ui.range.b = v; if (ui.range.a > v) ui.range.a = v; }
+    animate(); render();
+  }
   else if (c==='filter'){ ui.filter=e.target.value; render(); }
   else if (e.target.id==='fDate') form.date = e.target.value;
   else if (e.target.id==='pDate'){ form.date = e.target.value; form.err=''; showSheet(); }
@@ -1215,7 +1238,7 @@ else {
   const onErr = e => { console.error(e); view='error'; ui.err='Tidak bisa membaca data. Cek Firestore rules & koneksi.<br><small>'+esc(e.message||e)+'</small>'; render(); };
   onAuthStateChanged(auth, user => {
     unsubs.forEach(f=>f()); unsubs=[]; loaded={u:false,x:false};
-    if (!user){ view='login'; ui.tab='home'; ui.filter=''; ui.q=''; ui.more=false; ui.exT.clear(); ui.exI.clear(); state={name:'',uid:'',periods:[],periodNames:[],types:[],expenses:[],pending:false,balances:{},balanceLog:[],balanceOn:false,tiers:{},icons:{}}; ui.exK.clear(); render(); return; }
+    if (!user){ view='login'; ui.range=null; ui.tab='home'; ui.filter=''; ui.q=''; ui.more=false; ui.exT.clear(); ui.exI.clear(); state={name:'',uid:'',periods:[],periodNames:[],types:[],expenses:[],pending:false,balances:{},balanceLog:[],balanceOn:false,tiers:{},icons:{}}; ui.exK.clear(); render(); return; }
     state.uid = user.uid;
     state.name = Object.keys(ACCOUNTS).find(k=>ACCOUNTS[k].email===user.email) || user.email;
     view='loading'; render();
